@@ -6,7 +6,6 @@
 //! phone).
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-use rand::{RngCore, rngs::OsRng};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
 use subtle::ConstantTimeEq;
@@ -45,15 +44,13 @@ pub fn hash_secret(secret: &str) -> Vec<u8> {
 
 /// A new random client secret: 32 bytes, base64url.
 pub fn new_secret() -> String {
-    let mut bytes = [0u8; 32];
-    OsRng.fill_bytes(&mut bytes);
+    let bytes: [u8; 32] = crate::random_bytes();
     B64.encode(bytes)
 }
 
 /// A new random client ID: 16 bytes, base64url.
 pub fn new_client_id() -> String {
-    let mut bytes = [0u8; 16];
-    OsRng.fill_bytes(&mut bytes);
+    let bytes: [u8; 16] = crate::random_bytes();
     B64.encode(bytes)
 }
 

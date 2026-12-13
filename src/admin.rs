@@ -28,6 +28,8 @@ USAGE:
                                       sign in there.
     nullsign rotate-signing-key     Add a new token-signing key to
                                       NULLSIGN_KEYS_DIR. Restart to start using it.
+    nullsign healthcheck            Exit 0 if the server on NULLSIGN_LISTEN
+                                      answers, for Docker's healthcheck
     nullsign help                   Show this text
 
 Site options:
@@ -48,6 +50,7 @@ ENVIRONMENT:
 pub enum Command {
     Serve,
     Help,
+    Healthcheck,
     SiteAdd {
         name: String,
         redirect_uris: Vec<String>,
@@ -69,7 +72,7 @@ impl Command {
     pub fn needs_database(&self) -> bool {
         !matches!(
             self,
-            Command::Serve | Command::Help | Command::RotateSigningKey
+            Command::Serve | Command::Help | Command::Healthcheck | Command::RotateSigningKey
         )
     }
 }
@@ -81,6 +84,7 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
         [] | ["serve"] => Ok(Command::Serve),
         ["help" | "--help" | "-h"] => Ok(Command::Help),
         ["rotate-signing-key"] => Ok(Command::RotateSigningKey),
+        ["healthcheck"] => Ok(Command::Healthcheck),
         ["site", "list"] => Ok(Command::SiteList),
         ["site", "show", id] => Ok(Command::SiteShow(id.to_string())),
         ["site", "new-secret", id] => Ok(Command::SiteNewSecret(id.to_string())),
@@ -175,7 +179,9 @@ pub async fn run(
     let db = || pool.ok_or_else(|| "DATABASE_URL is required".to_string());
     let db_error = |e: sqlx::Error| format!("database error: {e}");
     match command {
-        Command::Serve => Err("serve is handled by main".into()),
+        Command::Serve | Command::Healthcheck => {
+            Err("serve and healthcheck are handled by main".into())
+        }
         Command::Help => Ok(USAGE.to_string()),
         Command::RotateSigningKey => {
             let path = keys::create_signing_key(keys_dir)?;

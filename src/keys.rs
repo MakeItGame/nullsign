@@ -17,9 +17,8 @@ use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD as B64},
 };
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use p256::ecdsa::{Signature, SigningKey, signature::Signer};
-use rand::{RngCore, rngs::OsRng};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -38,7 +37,7 @@ impl TokenKey {
     }
 
     fn public_jwk(&self) -> Value {
-        let point = self.key.verifying_key().to_encoded_point(false);
+        let point = self.key.verifying_key().to_sec1_point(false);
         json!({
             "kty": "EC",
             "crv": "P-256",
@@ -53,7 +52,7 @@ impl TokenKey {
 
 /// The RFC 7638 JWK thumbprint, used as the key ID.
 fn thumbprint(key: &SigningKey) -> String {
-    let point = key.verifying_key().to_encoded_point(false);
+    let point = key.verifying_key().to_sec1_point(false);
     let canonical = format!(
         r#"{{"crv":"P-256","kty":"EC","x":"{}","y":"{}"}}"#,
         B64.encode(point.x().expect("uncompressed point")),
@@ -94,9 +93,15 @@ impl Keys {
 
     /// Random keys, for tests.
     pub fn random() -> Self {
-        let mut hmac = [0u8; 32];
-        OsRng.fill_bytes(&mut hmac);
-        Self::from_parts(vec![SigningKey::random(&mut OsRng)], hmac)
+        let hmac: [u8; 32] = crate::random_bytes();
+        Self::from_parts(
+            vec![
+                <SigningKey as p256::elliptic_curve::Generate>::generate_from_rng(
+                    &mut crate::os_rng(),
+                ),
+            ],
+            hmac,
+        )
     }
 
     fn active(&self) -> &TokenKey {
@@ -130,7 +135,8 @@ impl Keys {
     /// The handle is always 32 bytes and comes last, so the input is
     /// unambiguous.
     pub fn pairwise_sub(&self, sector_id: &str, user_handle: &[u8; 32]) -> String {
-        let mut mac = Hmac::<Sha256>::new_from_slice(&self.hmac).expect("any key length");
+        let mut mac =
+            <Hmac<Sha256> as KeyInit>::new_from_slice(&self.hmac).expect("any key length");
         mac.update(sector_id.as_bytes());
         mac.update(user_handle);
         B64.encode(mac.finalize().into_bytes())
@@ -204,9 +210,9 @@ fn load_signing_keys(dir: &Path) -> Result<Vec<TokenKey>, String> {
 /// it up as the active key on its next start.
 pub fn create_signing_key(dir: &Path) -> Result<PathBuf, String> {
     fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
-    let key = SigningKey::random(&mut OsRng);
-    let mut tag = [0u8; 4];
-    OsRng.fill_bytes(&mut tag);
+    let key =
+        <SigningKey as p256::elliptic_curve::Generate>::generate_from_rng(&mut crate::os_rng());
+    let tag: [u8; 4] = crate::random_bytes();
     let name = format!("{}-{}{KEY_SUFFIX}", today(), hex(&tag));
     let path = dir.join(&name);
     let tmp = dir.join(format!(".{name}.tmp"));
@@ -261,6 +267,24 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Existing users' IDs and existing key files must never change across
+    /// upgrades. These values were computed independently (Python's hmac and
+    /// cryptography modules), not by this code.
+    #[test]
+    fn ids_and_key_ids_stay_stable() {
+        let key = SigningKey::from_slice(&[7u8; 32]).unwrap();
+        let keys = Keys::from_parts(vec![key], [9u8; 32]);
+        let handle: [u8; 32] = std::array::from_fn(|i| i as u8);
+        assert_eq!(
+            keys.pairwise_sub("shop.example", &handle),
+            "t30rNU42g7ayRrRBBctGfYVRmkQZWopz16c9DIfY89w"
+        );
+        assert_eq!(
+            keys.active().kid,
+            "gWjt7nmB1udyFpLYVp0SxJnI8lJEvl7q8AFYZRqnGV8"
+        );
+    }
     use p256::ecdsa::{VerifyingKey, signature::Verifier};
 
     #[test]

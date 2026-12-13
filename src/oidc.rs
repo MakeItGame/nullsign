@@ -22,7 +22,6 @@ use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD as B64},
 };
 use percent_encoding::percent_decode_str;
-use rand::{RngCore, rngs::OsRng};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -60,8 +59,7 @@ fn sha256(bytes: &[u8]) -> [u8; 32] {
 }
 
 fn random_token() -> String {
-    let mut bytes = [0u8; 32];
-    OsRng.fill_bytes(&mut bytes);
+    let bytes: [u8; 32] = crate::random_bytes();
     B64.encode(bytes)
 }
 
@@ -357,7 +355,7 @@ pub async fn authorize_signin_start(State(state): Shared, body: Bytes) -> Respon
         Err(rejection) => return rejection_response(rejection),
     };
     match state
-        .ceremonies
+        .sign_ins
         .insert(Ceremony::AuthorizeSignIn(Box::new(checked.request)))
     {
         Ok(challenge) => Json(request_options(&state, &challenge)).into_response(),
@@ -374,7 +372,7 @@ pub async fn authorize_signup_start(State(state): Shared, body: Bytes) -> Respon
         Err(rejection) => return rejection_response(rejection),
     };
     let user_handle = random_handle();
-    match state.ceremonies.insert(Ceremony::AuthorizeSignUp {
+    match state.registrations.insert(Ceremony::AuthorizeSignUp {
         user_handle,
         request: Box::new(checked.request),
     }) {

@@ -1,0 +1,29 @@
+name: Dependency audit
+
+# Checks Cargo.lock against the RustSec advisory database: every Monday, and
+# whenever the dependencies change. A failure here means a library Nullsign
+# uses has a known security problem and needs an update. Advisories that
+# don't apply are listed, with a reason, in .cargo/audit.toml.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  push:
+    branches: [main]
+    paths: ["Cargo.toml", "Cargo.lock", ".cargo/audit.toml"]
+  pull_request:
+    paths: ["Cargo.toml", "Cargo.lock", ".cargo/audit.toml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit

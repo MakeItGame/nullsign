@@ -448,12 +448,12 @@ fn parse_cose_key(bytes: &[u8]) -> Result<(i64, PublicKey), Error> {
             use rsa::traits::PublicKeyParts;
             let n = cose_bytes(&entries, -1).ok_or(Error::BadPublicKey)?;
             let e = cose_bytes(&entries, -2).ok_or(Error::BadPublicKey)?;
-            let key = rsa::RsaPublicKey::new(
-                rsa::BigUint::from_bytes_be(n),
-                rsa::BigUint::from_bytes_be(e),
+            let key = rsa::PublicKey::new(
+                rsa::BoxedUint::from_be_slice_vartime(n),
+                rsa::BoxedUint::from_be_slice_vartime(e),
             )
             .map_err(|_| Error::BadPublicKey)?;
-            if key.n().bits() < 2048 {
+            if key.n().bit_width() < 2048 {
                 return Err(Error::BadPublicKey);
             }
             PublicKey::Rs256(rsa::pkcs1v15::VerifyingKey::<Sha256>::new(key))

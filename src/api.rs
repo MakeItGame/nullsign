@@ -11,7 +11,6 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-use rand::{RngCore, rngs::OsRng};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -59,8 +58,7 @@ fn decode(value: &str) -> Result<Vec<u8>, ApiError> {
 }
 
 pub(crate) fn random_handle() -> [u8; 32] {
-    let mut handle = [0u8; 32];
-    OsRng.fill_bytes(&mut handle);
+    let handle: [u8; 32] = crate::random_bytes();
     handle
 }
 
@@ -201,7 +199,7 @@ pub(crate) fn verify_registration<T>(
     let attestation = decode(&reg.response.attestation_object)?;
 
     let challenge = webauthn::client_challenge(&client_data)?;
-    let ceremony = state.ceremonies.take(&challenge).ok_or(EXPIRED)?;
+    let ceremony = state.registrations.take(&challenge).ok_or(EXPIRED)?;
     let (user_handle, extra) = expect(ceremony).ok_or(EXPIRED)?;
 
     let credential = state
@@ -231,7 +229,7 @@ pub(crate) fn insert_error(err: InsertError) -> ApiError {
 pub async fn signup_start(State(state): Shared) -> Result<Json<Value>, ApiError> {
     let user_handle = random_handle();
     let challenge = state
-        .ceremonies
+        .registrations
         .insert(Ceremony::SignUp { user_handle })
         .map_err(|_| BUSY)?;
     Ok(Json(creation_options(
@@ -272,10 +270,7 @@ pub async fn signup_finish(State(state): Shared, body: Bytes) -> Result<Json<Val
 }
 
 pub async fn signin_start(State(state): Shared) -> Result<Json<Value>, ApiError> {
-    let challenge = state
-        .ceremonies
-        .insert(Ceremony::SignIn)
-        .map_err(|_| BUSY)?;
+    let challenge = state.sign_ins.insert(Ceremony::SignIn).map_err(|_| BUSY)?;
     Ok(Json(request_options(&state, &challenge)))
 }
 
@@ -316,7 +311,7 @@ pub(crate) async fn verify_sign_in<T>(
 
     let challenge = webauthn::client_challenge(&client_data)?;
     let extra = state
-        .ceremonies
+        .sign_ins
         .take(&challenge)
         .and_then(expect)
         .ok_or(EXPIRED)?;
@@ -412,7 +407,7 @@ pub async fn add_passkey_start(
         return Err(ApiError(StatusCode::GONE, "account_deleted"));
     }
     let challenge = state
-        .ceremonies
+        .registrations
         .insert(Ceremony::AddPasskey {
             user_handle: grant.user_handle,
         })
