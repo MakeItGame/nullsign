@@ -9,7 +9,8 @@ and it speaks standard
 [OpenID Connect](https://openid.net/connect/), so a site can integrate it with
 an ordinary OIDC library.
 
-> Status: early development. Nothing here is ready for real users yet.
+> Status: version 1.0, in production use. Nullsign has not had an external
+> security audit yet; see [SECURITY.md](SECURITY.md).
 
 ## What makes it different
 
@@ -80,6 +81,8 @@ cargo run -- site add --name "Local test" --redirect-uri http://localhost:3000/c
 | `NULLSIGN_LISTEN` | `127.0.0.1:8080` | Listen address |
 | `NULLSIGN_DISPLAY_NAME` | `Nullsign` | Name shown on the pages and in passkey prompts, up to 40 characters. Safe to change. |
 | `NULLSIGN_CONTACT` | (none) | Email address or `https://` URL where site owners can ask to have their site added. Shown as a link in the footer when set. Safe to change. |
+| `NULLSIGN_ADDRESS_HEADER` | (none: the connection's address) | Header with the visitor's address, for rate limits only, such as `X-Forwarded-For` or `CF-Connecting-IP`. The Compose file sets `X-Forwarded-For`. |
+| `NULLSIGN_XFF_DEPTH` | `1` | Which `X-Forwarded-For` entry to use, counted from the right: 1 is the one your nearest proxy added. |
 
 ## Deploying
 
@@ -99,12 +102,14 @@ backups and upgrades, is [docs/deployment.md](docs/deployment.md).
 
 ## Roadmap
 
-1. Repo basics: license, privacy page, CI (this milestone)
-2. Passkey core: sign-up, sign-in and passkey management
-3. OIDC provider endpoints, per-site `sub`, admin tool for adding sites
-4. Deployment: multi-arch Docker image, single Compose file, backups
-5. Demo site and integration guide
-6. Hardening and an external security review
+Done in 1.0: passkey sign-up, sign-in and passkey management; the OIDC
+provider with per-site IDs and an admin tool for adding sites; a multi-arch
+Docker image with one Compose file and encrypted backups; the integration
+guide; rate limits, a container healthcheck, request timeouts and a weekly
+dependency audit.
+
+Next: an external security review. What changed in each release is in
+[CHANGELOG.md](CHANGELOG.md).
 
 ## Security
 

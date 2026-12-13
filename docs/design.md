@@ -20,6 +20,7 @@ contributors; anything here that changes should change in a pull request.
 | Per-site user ID | `sub = HMAC-SHA256(server_key, sector_id || user_handle)`, base64url. Nothing per person and site is stored. `sector_id` is fixed when the site is added: the host of its first `https` redirect URI, or `dev:<client_id>` for a localhost-only site. `server_key` (`NULLSIGN_HMAC_KEY_FILE`) is generated once, backed up offline and never rotated. |
 | Passkeys | Discoverable credentials, `userVerification: required`, `attestation: none`. ES256, EdDSA and RS256 accepted. Challenges are 32 random bytes, single use, 2-minute expiry. |
 | Account page | Signing in with a passkey gives that tab a random 10-minute grant, held in server memory and in the page's JavaScript only (no cookie, no storage). It covers listing, adding, renaming and removing passkeys. It is not an SSO session and is never used for logins at sites. |
+| Rate limits | Per network address (IPv6 per /64), token buckets in memory only, keyed by an HMAC with a per-start random key. Separate limits for any API call, starting a sign-in, and starting a registration; sign-ins and registrations also have separate pending pools. Address source is configurable (`X-Forwarded-For` entry from the right, `CF-Connecting-IP`, or the connection). |
 | Recovery | None. Losing every passkey loses the account. Removing the last passkey deletes the account. |
 | Stack | Rust, PostgreSQL, Docker (arm64), Raspberry Pi behind Cloudflare Tunnel. |
 | License | AGPL-3.0. |
@@ -30,7 +31,8 @@ What is stored and what is never stored is listed in [PRIVACY.md](../PRIVACY.md)
 These rules are enforced in code review and, where possible, in tests:
 
 - No IP address, user agent or other request metadata is written to the
-  database or to logs.
+  database or to logs. Rate limits hold addresses in memory only, as keyed
+  hashes.
 - Log lines carry the event, client ID and outcome only.
 - Long-lived records store dates at day precision.
 - The HMAC key and token-signing keys live outside the database.

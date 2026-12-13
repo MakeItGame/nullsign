@@ -25,7 +25,13 @@ in the database, and are forgotten on restart:
   your per-site ID again (5 minutes);
 - after you sign in on the account page, a 10-minute permission for that open
   tab to manage your passkeys. The tab keeps it in memory too: no cookie, no
-  browser storage, gone on reload.
+  browser storage, gone on reload;
+- for rate limits, a counter per network address, so one script can't lock
+  everyone out. The address is kept only as a keyed hash, with a key that is
+  made new at every start and never leaves memory, so it can't be turned back
+  into your address. IPv6 addresses are counted per /64 network. A counter
+  is forgotten within a minute of being full again (at most about ten
+  minutes after your last request), or on restart.
 
 The name you give a passkey when you create it (such as "Work laptop")
 stays on your device and is never sent to Nullsign. A nickname you set on
@@ -33,7 +39,7 @@ the account page is stored, as listed above.
 
 ## What Nullsign never stores
 
-- Your IP address, in the database or in logs.
+- Your IP address, in the database, in logs, or in memory in readable form.
 - Your browser, operating system, language or screen details.
 - The make or model of your security key or phone (passkeys are registered
   with attestation `none`).
@@ -60,8 +66,9 @@ Some operators put Nullsign behind a CDN or tunnel such as Cloudflare. That
 service handles the connection before it reaches Nullsign, so **it can see
 your IP address and which site sent you to log in**, and keeps its own logs
 under its own privacy policy (for Cloudflare, its
-[privacy policy](https://www.cloudflare.com/privacypolicy/)). Nullsign does
-not receive or store your IP address from it.
+[privacy policy](https://www.cloudflare.com/privacypolicy/)). Nullsign uses
+the address it passes on only for the rate-limit counters above, and stores
+nothing.
 
 ## Losing your passkeys
 
