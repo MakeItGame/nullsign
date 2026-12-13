@@ -3,7 +3,6 @@
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use ciborium::Value;
-use rand::{RngCore, rngs::OsRng};
 use sha2::{Digest, Sha256};
 
 #[derive(Clone, Copy, Debug)]
@@ -17,7 +16,7 @@ pub enum Algorithm {
 enum Key {
     Es256(p256::ecdsa::SigningKey),
     Ed25519(ed25519_dalek::SigningKey),
-    Rs256(Box<rsa::RsaPrivateKey>),
+    Rs256(Box<rsa::PrivateKey>),
 }
 
 #[derive(Clone)]
@@ -41,14 +40,19 @@ pub struct Assertion {
 impl SoftAuthenticator {
     pub fn new(alg: Algorithm) -> Self {
         let key = match alg {
-            Algorithm::Es256 => Key::Es256(p256::ecdsa::SigningKey::random(&mut OsRng)),
-            Algorithm::Ed25519 => Key::Ed25519(ed25519_dalek::SigningKey::generate(&mut OsRng)),
+            Algorithm::Es256 => Key::Es256(
+                <p256::ecdsa::SigningKey as p256::elliptic_curve::Generate>::generate_from_rng(
+                    &mut crate::os_rng(),
+                ),
+            ),
+            Algorithm::Ed25519 => {
+                Key::Ed25519(ed25519_dalek::SigningKey::generate(&mut crate::os_rng()))
+            }
             Algorithm::Rs256 => Key::Rs256(Box::new(
-                rsa::RsaPrivateKey::new(&mut OsRng, 2048).expect("rsa key"),
+                rsa::PrivateKey::new(&mut crate::os_rng(), 2048).expect("rsa key"),
             )),
         };
-        let mut credential_id = vec![0u8; 16];
-        OsRng.fill_bytes(&mut credential_id);
+        let credential_id = crate::random_bytes::<16>().to_vec();
         Self {
             key,
             credential_id,
@@ -65,7 +69,7 @@ impl SoftAuthenticator {
         let int = |i: i64| Value::Integer(i.into());
         let map = match &self.key {
             Key::Es256(key) => {
-                let point = key.verifying_key().to_encoded_point(false);
+                let point = key.verifying_key().to_sec1_point(false);
                 vec![
                     (int(1), int(2)),
                     (int(3), int(-7)),
@@ -88,8 +92,14 @@ impl SoftAuthenticator {
                 vec![
                     (int(1), int(3)),
                     (int(3), int(-257)),
-                    (int(-1), Value::Bytes(key.n().to_bytes_be())),
-                    (int(-2), Value::Bytes(key.e().to_bytes_be())),
+                    (
+                        int(-1),
+                        Value::Bytes(key.n().to_be_bytes_trimmed_vartime().to_vec()),
+                    ),
+                    (
+                        int(-2),
+                        Value::Bytes(key.e().to_be_bytes_trimmed_vartime().to_vec()),
+                    ),
                 ]
             }
         };

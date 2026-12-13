@@ -70,6 +70,7 @@
     wrong_origin: 'Passkeys only work on the real ' + NAME + ' address.',
     busy: 'The server is busy. Please try again in a moment.',
     database_unavailable: 'The server is having trouble. Please try again soon.',
+    slow_down: 'Too many attempts from your network. Please wait a minute and try again.',
     bad_nickname: 'Nicknames can be up to 64 characters.',
     unknown_site: 'The website that sent you here is not registered with ' + NAME + '.',
     bad_redirect_uri: 'The website asked to send you back to an address it has not registered, so ' + NAME + ' stopped to keep you safe.',

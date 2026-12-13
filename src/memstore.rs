@@ -6,8 +6,6 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use rand::{RngCore, rngs::OsRng};
-
 /// A map from random 32-byte keys to values that expire.
 pub struct Expiring<T> {
     entries: Mutex<HashMap<[u8; 32], (Instant, T)>>,
@@ -38,8 +36,7 @@ impl<T: Clone> Expiring<T> {
     }
 
     pub fn insert_at(&self, value: T, now: Instant) -> Result<[u8; 32], Full> {
-        let mut key = [0u8; 32];
-        OsRng.fill_bytes(&mut key);
+        let key: [u8; 32] = crate::random_bytes();
         self.insert_keyed_at(key, value, now)?;
         Ok(key)
     }

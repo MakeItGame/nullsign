@@ -1,0 +1,9 @@
+# Advisories that don't affect Nullsign. Each one needs a reason.
+[advisories]
+ignore = [
+    # libsqlite3-sys and rsa 0.9 are listed in Cargo.lock only because sqlx's
+    # SQLite and MySQL drivers are optional dependencies of its macros. They
+    # are never compiled: `cargo tree -i libsqlite3-sys` prints nothing.
+    "RUSTSEC-2026-0459",
+    "RUSTSEC-2023-0071",
+]

@@ -99,8 +99,9 @@ All data lives in Docker volumes: `db`, `keys` (token-signing keys) and
    docker compose logs nullsign
    ```
 
-   `db` should be `healthy`, `init` `exited (0)`, and the log should end with
-   `nullsign listening on 0.0.0.0:8080 for https://auth.example.com`. With
+   `db` and `nullsign` should be `healthy`, `init` `exited (0)`, and the log
+   should show `nullsign listening on 0.0.0.0:8080 for
+   https://auth.example.com`. With
    built-in HTTPS, `caddy` should be running too; it gets the certificate
    within a minute (`docker compose logs caddy` shows `certificate obtained
    successfully`).
@@ -128,10 +129,10 @@ With `COMPOSE_PROFILES=https` in `.env`, that's it. Check:
   group. Port 80 is needed for Let's Encrypt and redirects to HTTPS.
 - Nothing else on the server uses ports 80 or 443.
 
-The bundled Caddy writes no access log, switches off its request error log
-(which would contain visitors' addresses), and removes `X-Forwarded-For` and
-`X-Real-IP` before passing requests on, so Nullsign never even receives the
-visitor's address. Certificates are kept in the `caddy_data` volume and renew
+The bundled Caddy writes no access log and switches off its request error
+log (which would contain visitors' addresses). It passes the visitor's
+address to Nullsign in `X-Forwarded-For`, which Nullsign uses only for rate
+limits (see [Rate limits](#rate-limits)). Certificates are kept in the `caddy_data` volume and renew
 by themselves.
 
 Nullsign is still also published on `NULLSIGN_PORT` (default
@@ -148,10 +149,9 @@ Point your proxy at Nullsign's port over plain HTTP, serve
 - **don't cache** anything for this host.
 - don't add analytics or script injection.
 
-Nullsign doesn't read `X-Forwarded-For`, `X-Real-IP`, `CF-Connecting-IP` or
-any other client header, so there are no trusted-proxy settings to get right,
-and it doesn't need forwarded headers at all. Removing them at the proxy is
-still a good idea where your proxy makes that easy.
+Your proxy should pass the visitor's address in `X-Forwarded-For`, which
+most proxies (Nginx Proxy Manager included) do by default. Nullsign uses it
+only for rate limits: see [Rate limits](#rate-limits).
 
 ### Choosing NULLSIGN_PORT
 
@@ -200,7 +200,7 @@ server {
     location / {
         proxy_pass http://127.0.0.1:8080;
         proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For "";
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Real-IP "";
     }
 }
@@ -211,7 +211,6 @@ server {
 ```caddyfile
 auth.example.com {
     reverse_proxy 127.0.0.1:8080 {
-        header_up -X-Forwarded-For
         header_up -X-Real-IP
     }
 }
@@ -226,25 +225,56 @@ for the Nullsign host, and turn off features that rewrite pages or inject
 scripts (Rocket Loader, Email Address Obfuscation, automatic Web Analytics,
 Zaraz). They break the strict content security policy.
 
+Set `NULLSIGN_ADDRESS_HEADER=CF-Connecting-IP` in `.env`, so rate limits
+see each visitor rather than Cloudflare's servers (see
+[Rate limits](#rate-limits)). Only do this if Nullsign can't be reached
+without going through Cloudflare, for example with Cloudflare Tunnel, or a
+visitor could send that header themselves.
+
 Also turn on **Always Use HTTPS** (SSL/TLS → Edge Certificates). Browsers
 only offer passkeys on HTTPS pages, so a visit over plain `http://` fails
 with a "passkeys need a secure connection" message. The page sends visitors
 to `NULLSIGN_ORIGIN` when it can, but redirecting at Cloudflare is quicker
 and also covers links to the API.
 
-To check which version is running after `docker compose pull && docker
-compose up -d`, compare the image's commit with the newest commit on `main`
-(the `edge` image is published a few minutes after each merge):
-
-```sh
-docker compose images nullsign
-docker image inspect ghcr.io/makeitgame/nullsign:edge \
-  --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'
-```
-
 Keep in mind that the CDN sees every visitor's IP address and browser and
 keeps its own logs. Say so on your privacy page (see
 [PRIVACY.md](../PRIVACY.md) for an example).
+
+### Rate limits
+
+Nullsign limits how often one address may start a sign-in or create an
+account, so a script can't fill its memory and lock everyone else out. The
+limits are generous enough for a whole school class on one network:
+
+| What | At once | Then |
+| --- | --- | --- |
+| Any request to the page's API | 300 | 10 a second |
+| Starting a sign-in | 60 | 1 a second |
+| Starting an account or a new passkey | 40 | 6 a minute |
+
+Over the limit, the page says "Too many attempts from your network" and
+the visitor waits a moment. Addresses are kept only in memory, as a hash
+with a key that is made new at every start, and are never logged or
+written anywhere. IPv6 addresses are counted per /64 network.
+
+Nullsign needs to know where the visitor's address is:
+
+| Your setup | `.env` |
+| --- | --- |
+| One reverse proxy: Nginx Proxy Manager, nginx, Caddy, or built-in HTTPS | nothing (the default, `X-Forwarded-For`, last entry) |
+| Cloudflare (proxied DNS or Tunnel), with or without a proxy behind it | `NULLSIGN_ADDRESS_HEADER=CF-Connecting-IP` |
+| Two proxies that both add to `X-Forwarded-For` | `NULLSIGN_XFF_DEPTH=2` |
+| Nothing in front (not recommended) | `NULLSIGN_ADDRESS_HEADER=` (empty: the connection's address) |
+
+The start-up log shows the choice, for example `rate limits use the visitor
+address from x-forwarded-for (entry 1 from the right)`. If the header is
+missing, the log says `ratelimit warning header=... missing` once, and
+everyone shares one limit until the setting is fixed.
+
+Keep `NULLSIGN_PORT` reachable only by your proxy (the table above does
+that). Someone who could reach the port directly could send any address
+they like and dodge the limits.
 
 ## Check that it works
 
@@ -318,8 +348,16 @@ doesn't expose the backups.
    30 3 * * * /opt/nullsign/backup.sh
    ```
 
+If a dump fails (for example the database is down), the script stops with
+`backup: FAILED`, leaves no half-written file, and keeps the old backups.
+Cron mails that to root if mail is set up; otherwise check now and then
+that new files appear.
+
 Copy the backups off the server regularly. They are encrypted, so any
 storage will do.
+
+**Test a restore once**, on another machine or in a scratch folder, so you
+know the backups and your private key really work before you need them.
 
 ### Restoring
 
@@ -368,12 +406,20 @@ Image tags:
 
 | Tag | Meaning |
 | --- | --- |
-| `edge` | Newest build of `main` |
+| `latest` | Newest release (the default) |
+| `1.0.0`, `1.0` | One release, or the newest `1.0.x` |
+| `edge` | Newest build of `main`, for testing |
 | `sha-1a2b3c4` | One specific commit |
-| `0.2.0`, `0.2` | Releases, once there are any |
 
-Set `NULLSIGN_VERSION` in `.env` to pin one, so nothing changes until you
-decide. Migrations only move forward: to go back to an older version,
+Set `NULLSIGN_VERSION` in `.env` to pin a release, for example
+`NULLSIGN_VERSION=1.0.0`, so nothing changes until you decide. What changed
+in each release is in [CHANGELOG.md](../CHANGELOG.md).
+
+To check which version is running:
+
+```sh
+docker compose images nullsign
+``` Migrations only move forward: to go back to an older version,
 restore the backup you took before upgrading.
 
 **PostgreSQL major versions** (16 to 17) need a dump and restore: take a
@@ -407,7 +453,8 @@ docker compose up -d
 | Symptom | Check |
 | --- | --- |
 | `set NULLSIGN_DOMAIN in .env` | `.env` is missing or isn't next to `compose.yaml`. |
-| `nullsign` restarts in a loop | `docker compose logs nullsign`. |
+| `nullsign` restarts in a loop, or shows `unhealthy` | `docker compose logs nullsign`. |
+| Visitors see "Too many attempts from your network" | Check the start-up log line about rate limits and [Rate limits](#rate-limits). If everyone is limited together, the address header is wrong. |
 | Built-in HTTPS: no certificate, or the browser warns | `docker compose logs caddy`. Usually DNS doesn't point at the server yet, or port 80 or 443 is blocked or already in use. |
 | `502 Bad Gateway` from your proxy | The proxy can't reach `NULLSIGN_PORT`. If the proxy runs in Docker, `127.0.0.1` is the proxy container itself: see [Choosing NULLSIGN_PORT](#choosing-nullsign_port). |
 | The passkey prompt fails with a security error | The page must be opened at exactly `https://<NULLSIGN_DOMAIN>`. |

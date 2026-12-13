@@ -79,7 +79,9 @@ services:
     logging: *logging
 
   nullsign:
-    image: ghcr.io/makeitgame/nullsign:${NULLSIGN_VERSION:-edge}
+    # Pin a release with NULLSIGN_VERSION in .env (for example 1.0.0), so
+    # nothing changes until you choose to upgrade.
+    image: ghcr.io/makeitgame/nullsign:${NULLSIGN_VERSION:-latest}
     build: .
     restart: unless-stopped
     depends_on:
@@ -95,9 +97,22 @@ services:
       PGPASSFILE: /run/nullsign/pgpass
       NULLSIGN_HMAC_KEY_FILE: /run/nullsign/hmac_key
       NULLSIGN_KEYS_DIR: /var/lib/nullsign/keys
+      # Where the visitor's address comes from, for rate limits only. It is
+      # kept in memory as a keyed hash and never logged or stored. The
+      # default fits one reverse proxy (Nginx Proxy Manager, nginx, the
+      # bundled Caddy). Behind Cloudflare use CF-Connecting-IP. See
+      # docs/deployment.md.
+      NULLSIGN_ADDRESS_HEADER: ${NULLSIGN_ADDRESS_HEADER-X-Forwarded-For}
+      NULLSIGN_XFF_DEPTH: ${NULLSIGN_XFF_DEPTH:-1}
     volumes:
       - keys:/var/lib/nullsign/keys
       - secrets:/run/nullsign:ro
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/nullsign", "healthcheck"]
+      interval: 30s
+      timeout: 10s
+      start_period: 20s
+      retries: 3
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -115,7 +130,9 @@ services:
     image: caddy:2-alpine
     profiles: [https]
     restart: unless-stopped
-    depends_on: [nullsign]
+    depends_on:
+      nullsign:
+        condition: service_healthy
     ports:
       - "80:80"
       - "443:443"
@@ -142,8 +159,9 @@ configs:
       }
 
       ${NULLSIGN_DOMAIN} {
+        # Caddy sets X-Forwarded-For to the visitor's address, replacing
+        # anything the visitor sent. Nullsign uses it for rate limits only.
         reverse_proxy nullsign:8080 {
-          header_up -X-Forwarded-For
           header_up -X-Real-IP
         }
       }
