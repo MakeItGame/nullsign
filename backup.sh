@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Encrypted backup of Nullsign: the database, the token-signing keys and the
 # secrets (including the per-site ID key). Keep this file next to compose.yaml
 # and run it as root from cron, for example daily at 03:30:
@@ -8,7 +8,9 @@
 # Backups are encrypted to an age public key (BACKUP_AGE_RECIPIENT in .env).
 # Keep the matching private key off this server, so a stolen server or backup
 # drive does not expose the backups. See docs/deployment.md.
-set -eu
+# pipefail: if pg_dump or tar fails, the whole pipeline fails, so a broken
+# dump is never saved as if it were a backup.
+set -euo pipefail
 
 cd "$(dirname "$0")"
 
@@ -32,6 +34,10 @@ day=$(date +%Y-%m-%d)
 db_out="$BACKUP_DIR/nullsign-db-$day.dump.age"
 keys_out="$BACKUP_DIR/nullsign-keys-$day.tar.age"
 
+# On any failure, remove half-written files and say so loudly (cron mails
+# the output to root, if mail is set up).
+trap 'rm -f "$db_out.tmp" "$keys_out.tmp"; echo "backup: FAILED, no new backup was written" >&2' ERR
+
 # Database, in PostgreSQL's compressed custom format (restore with pg_restore).
 docker compose exec -T db pg_dump -U nullsign -d nullsign --format=custom \
     | age -r "$RECIPIENT" > "$db_out.tmp"
@@ -42,7 +48,15 @@ docker compose run --rm --no-deps -T --entrypoint tar init -C / -cf - keys secre
     | age -r "$RECIPIENT" > "$keys_out.tmp"
 mv "$keys_out.tmp" "$keys_out"
 
-# Drop old backups.
+# A real dump is never this small, even for an empty database.
+for f in "$db_out" "$keys_out"; do
+    if [ "$(wc -c < "$f")" -lt 1024 ]; then
+        echo "backup: FAILED, $f is suspiciously small" >&2
+        exit 1
+    fi
+done
+
+# Drop old backups, but only once today's are known to be good.
 find "$BACKUP_DIR" -name 'nullsign-*.age' -type f -mtime +"$KEEP_DAYS" -delete
 
 echo "backup: wrote $db_out and $keys_out"
